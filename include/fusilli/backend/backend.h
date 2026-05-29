@@ -261,6 +261,12 @@ inline std::span<const std::string> getBackendFlags(Backend backend) {
                 "--iree-hal-target-backends=rocm",
                 std::format("--iree-rocm-target={}", rocmTarget),
                 "--iree-opt-level=O3",
+#if defined(__APPLE__)
+                // The macOS eGPU direct queue path currently validates
+                // global_load/store kernels, while ROCDL buffer instructions
+                // execute but return zero data on gfx1201.
+                "--iree-rocdl-enable-buffer-instructions=false",
+#endif
                 "--iree-preprocessing-pass-pipeline=builtin.module(util.func(iree-preprocessing-convert-conv-filter-to-channels-last))",
                 "--iree-flow-enable-pad-handling",
                 "--iree-global-opt-propagate-transposes-through-conv",

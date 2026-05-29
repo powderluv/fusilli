@@ -26,6 +26,8 @@
 
 #if defined(FUSILLI_PLATFORM_WINDOWS)
 #include <windows.h>
+#elif defined(FUSILLI_PLATFORM_DARWIN)
+#include <unistd.h>
 #endif
 
 namespace fusilli {
@@ -124,6 +126,82 @@ private:
   FILE *stream_;
   std::string tempFilePath_;
 
+#elif defined(FUSILLI_PLATFORM_DARWIN)
+  // Darwin does not provide open_memstream, so use an unlinked temporary file.
+  MemStream() : stream_(nullptr) {
+    const char *tmpDir = std::getenv("TMPDIR");
+    std::string tempFilePath =
+        std::string((tmpDir && *tmpDir) ? tmpDir : "/tmp");
+    if (tempFilePath.back() != '/')
+      tempFilePath += '/';
+    tempFilePath += "fusilli_memstream_XXXXXX";
+
+    int fd = mkstemp(tempFilePath.data());
+    if (fd == -1)
+      return;
+
+    // Keep the file descriptor alive via FILE* but remove the directory entry.
+    unlink(tempFilePath.c_str());
+
+    stream_ = fdopen(fd, "w+b");
+    if (!stream_)
+      close(fd);
+  }
+
+  ~MemStream() {
+    if (stream_) {
+      fclose(stream_);
+      stream_ = nullptr;
+    }
+  }
+
+  FILE *stream() { return stream_; }
+  bool isValid() const { return stream_ != nullptr; }
+
+  std::optional<std::string> str() {
+    if (!stream_)
+      return std::nullopt;
+
+    if (fflush(stream_) != 0)
+      return std::nullopt;
+
+    long currentPos = ftell(stream_);
+    if (fseek(stream_, 0, SEEK_END) != 0)
+      return std::nullopt;
+    long size = ftell(stream_);
+    if (fseek(stream_, 0, SEEK_SET) != 0)
+      return std::nullopt;
+
+    std::string result(static_cast<size_t>(size), '\0');
+    size_t bytesRead =
+        fread(result.data(), 1, static_cast<size_t>(size), stream_);
+    if (ferror(stream_))
+      return std::nullopt;
+    result.resize(bytesRead);
+
+    if (fseek(stream_, currentPos, SEEK_SET) != 0)
+      return std::nullopt;
+
+    return result;
+  }
+
+  std::optional<size_t> size() {
+    if (!stream_)
+      return std::nullopt;
+    if (fflush(stream_) != 0)
+      return std::nullopt;
+    long currentPos = ftell(stream_);
+    if (fseek(stream_, 0, SEEK_END) != 0)
+      return std::nullopt;
+    long endPos = ftell(stream_);
+    if (fseek(stream_, currentPos, SEEK_SET) != 0)
+      return std::nullopt;
+    return static_cast<size_t>(endPos);
+  }
+
+private:
+  FILE *stream_;
+
 #elif defined(FUSILLI_PLATFORM_LINUX)
   // Linux/POSIX implementation using open_memstream.
   MemStream() : buffer_(nullptr), size_(0), stream_(nullptr) {
@@ -169,7 +247,7 @@ private:
   size_t size_;
   FILE *stream_;
 #else
-#error "MemStream is only implemented for Windows and Linux platforms."
+#error "MemStream is only implemented for Windows, Darwin, and Linux platforms."
 #endif
 
 public:

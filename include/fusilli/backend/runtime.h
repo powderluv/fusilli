@@ -50,11 +50,16 @@
 #include <iree/vm/bytecode/module.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#if defined(FUSILLI_PLATFORM_DARWIN)
+#include <dlfcn.h>
+#endif
 
 namespace fusilli {
 
@@ -163,6 +168,59 @@ inline ErrorObject Handle::createCPUDevice() {
 #define HIP_DEVICE_ID_TO_IREE_DEVICE_ID(device)                                \
   (iree_hal_device_id_t)((device) + 1)
 
+#if defined(FUSILLI_ENABLE_AMDGPU) && defined(FUSILLI_PLATFORM_DARWIN)
+inline void appendDarwinHipDylibSearchPathsFromEnv(
+    const char *rawPath, std::vector<iree_string_view_t> &paths) {
+  if (rawPath == nullptr || rawPath[0] == '\0') {
+    return;
+  }
+
+  const char *segmentBegin = rawPath;
+  for (const char *cursor = rawPath;; ++cursor) {
+    if (*cursor != ';' && *cursor != '\0') {
+      continue;
+    }
+    if (cursor > segmentBegin) {
+      paths.push_back(iree_make_string_view(
+          segmentBegin, static_cast<iree_host_size_t>(cursor - segmentBegin)));
+    }
+    if (*cursor == '\0') {
+      break;
+    }
+    segmentBegin = cursor + 1;
+  }
+}
+
+inline void appendDarwinPluginRelativeHipDylibSearchPath(
+    std::vector<std::string> &ownedPaths,
+    std::vector<iree_string_view_t> &paths) {
+  Dl_info dylibInfo;
+  if (dladdr(reinterpret_cast<const void *>(
+                 &appendDarwinPluginRelativeHipDylibSearchPath),
+             &dylibInfo) == 0 ||
+      dylibInfo.dli_fname == nullptr || dylibInfo.dli_fname[0] == '\0') {
+    return;
+  }
+
+  std::string modulePath(dylibInfo.dli_fname);
+  std::string::size_type lastSlash = modulePath.rfind('/');
+  if (lastSlash == std::string::npos) {
+    return;
+  }
+
+  ownedPaths.push_back(modulePath.substr(0, lastSlash) + "/../..");
+  const std::string &path = ownedPaths.back();
+  paths.push_back(iree_make_string_view(
+      path.data(), static_cast<iree_host_size_t>(path.size())));
+}
+
+inline void useDarwinProcessHipSymbolsByDefault() {
+  if (std::getenv("IREE_HIP_USE_DEFAULT_SYMBOLS") == nullptr) {
+    ::setenv("IREE_HIP_USE_DEFAULT_SYMBOLS", "1", /*overwrite=*/0);
+  }
+}
+#endif
+
 inline ErrorObject Handle::createAMDGPUDevice(int deviceId, uintptr_t stream) {
   FUSILLI_LOG_LABEL_ENDL("INFO: Creating per-handle IREE HAL device on device: "
                          << deviceId
@@ -174,11 +232,38 @@ inline ErrorObject Handle::createAMDGPUDevice(int deviceId, uintptr_t stream) {
   // Device parms.
   iree_hal_hip_device_params_t params;
   setDefaultIreeHalHipDeviceParams(&params);
+#if defined(FUSILLI_PLATFORM_DARWIN)
+  // The macOS eGPU HIP backend currently rejects IREE launches on an adopted
+  // hipDNN stream with hipErrorIllegalState. Let IREE own its stream/fence path
+  // on Darwin until external stream interop is implemented.
+  (void)stream;
+#else
   params.external_stream = stream; // set stream to provided stream
+#endif
 
   // Create driver.
   iree_hal_hip_driver_options_t driverOptions;
   iree_hal_hip_driver_options_initialize(&driverOptions);
+#if defined(FUSILLI_PLATFORM_DARWIN)
+  useDarwinProcessHipSymbolsByDefault();
+  std::vector<std::string> ownedHipLibSearchPaths;
+  std::vector<iree_string_view_t> hipLibSearchPaths;
+  ownedHipLibSearchPaths.reserve(1);
+  hipLibSearchPaths.reserve(4);
+  const char *hipDylibPath = std::getenv("FUSILLI_HIP_DYLIB_PATH");
+  if (hipDylibPath == nullptr || hipDylibPath[0] == '\0') {
+    hipDylibPath = std::getenv("IREE_HIP_DYLIB_PATH");
+  }
+  appendDarwinHipDylibSearchPathsFromEnv(hipDylibPath, hipLibSearchPaths);
+  appendDarwinPluginRelativeHipDylibSearchPath(ownedHipLibSearchPaths,
+                                               hipLibSearchPaths);
+  if (!hipLibSearchPaths.empty()) {
+    FUSILLI_LOG_LABEL_ENDL("INFO: Using " << hipLibSearchPaths.size()
+                                          << " HIP dylib search path(s)");
+    driverOptions.hip_lib_search_paths = hipLibSearchPaths.data();
+    driverOptions.hip_lib_search_path_count = hipLibSearchPaths.size();
+  }
+#endif
   iree_hal_driver_t *driver;
   FUSILLI_CHECK_ERROR(iree_hal_hip_driver_create(
       iree_make_cstring_view(kHalDriver.at(backend_)), &driverOptions, &params,

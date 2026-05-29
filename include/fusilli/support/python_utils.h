@@ -97,6 +97,10 @@ inline std::optional<std::string> findIreeCompilerLib() {
 #if defined(FUSILLI_PLATFORM_WINDOWS)
   const char *libRelPath = "iree\\compiler\\_mlir_libs\\IREECompiler.dll";
   const char *libRelPathUnd = "iree_compiler\\_mlir_libs\\IREECompiler.dll";
+#elif defined(FUSILLI_PLATFORM_DARWIN)
+  const char *libRelPath = "iree/compiler/_mlir_libs/libIREECompiler.dylib";
+  const char *libRelPathUnd =
+      "iree_compiler/_mlir_libs/libIREECompiler.dylib";
 #else
   const char *libRelPath = "iree/compiler/_mlir_libs/libIREECompiler.so";
   const char *libRelPathUnd = "iree_compiler/_mlir_libs/libIREECompiler.so";

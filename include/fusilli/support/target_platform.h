@@ -10,6 +10,14 @@
 #include <cstdlib>
 
 //==============================================================================
+// FUSILLI_PLATFORM_DARWIN
+//==============================================================================
+
+#if defined(__APPLE__) && defined(__MACH__)
+#define FUSILLI_PLATFORM_DARWIN 1
+#endif // __APPLE__ && __MACH__
+
+//==============================================================================
 // FUSILLI_PLATFORM_LINUX
 //==============================================================================
 
@@ -25,7 +33,8 @@
 #define FUSILLI_PLATFORM_WINDOWS 1
 #endif // _WIN32 || _WIN64
 
-#if !defined(FUSILLI_PLATFORM_LINUX) && !defined(FUSILLI_PLATFORM_WINDOWS)
+#if !defined(FUSILLI_PLATFORM_DARWIN) && !defined(FUSILLI_PLATFORM_LINUX) &&  \
+    !defined(FUSILLI_PLATFORM_WINDOWS)
 #error "Unsupported platform"
 #endif // all archs
 

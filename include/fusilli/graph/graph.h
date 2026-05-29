@@ -66,6 +66,10 @@ namespace fusilli {
 
 inline bool checkCompileBackendEnv() {
   const char *backend = std::getenv("FUSILLI_COMPILE_BACKEND_USE_CLI");
+#if defined(FUSILLI_PLATFORM_DARWIN)
+  if (backend == nullptr)
+    return true;
+#endif
   return backend && strcmp(backend, "0") != 0;
 }
 
@@ -314,6 +318,14 @@ public:
   // Returns std::nullopt if not compiled, 0 if no workspace needed,
   // or the required size in bytes.
   std::optional<size_t> getWorkspaceSize() const { return workspaceSize_; }
+
+  bool isGraphInput(const std::shared_ptr<TensorAttr> &tensor) const {
+    return fullGraphInputs_.contains(tensor);
+  }
+
+  bool isGraphOutput(const std::shared_ptr<TensorAttr> &tensor) const {
+    return fullGraphOutputs_.contains(tensor);
+  }
 
   // ASM emitter driver method.
   //

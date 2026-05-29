@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format> // C++20
+#include <iomanip>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -223,23 +224,18 @@ getScalarConstantAsm(const std::shared_ptr<TensorAttr> &tensor) {
   //   double 1.0   → dense<0x3FF0000000000000> : tensor<1xf64>
   //   int32  42    → dense<0x0000002A>   : tensor<1xi32>
   //   int64  42L   → dense<0x000000000000002A> : tensor<1xi64>
-  constexpr std::string_view schema = R"(
-    {0} = torch.vtensor.literal(dense<0x{1}> : tensor<1x{2}>) : {3}
-)";
   return std::visit(
       [&](auto val) -> std::string {
         using UInt = std::conditional_t<sizeof(val) == 4, uint32_t, uint64_t>;
-        // {:0{}X} -> hex format with runtime width:
-        //   - 0  pad with zeros
-        //   - {} runtime width (sizeof(val)*2: 4 bytes→8, 8 bytes→16)
-        //   - X  uppercase hex
-        return std::format(schema,
-                           resultName, // {0}
-                           std::format("{:0{}X}", std::bit_cast<UInt>(val),
-                                       sizeof(val) * 2), // {1}
-                           mlirType,                     // {2}
-                           resultType                    // {3}
-        );
+        std::ostringstream hex;
+        hex << std::uppercase << std::hex << std::setfill('0')
+            << std::setw(sizeof(val) * 2) << std::bit_cast<UInt>(val);
+
+        std::ostringstream oss;
+        oss << "\n    " << resultName << " = torch.vtensor.literal(dense<0x"
+            << hex.str() << "> : tensor<1x" << mlirType << ">) : "
+            << resultType << "\n";
+        return oss.str();
       },
       tensor->getScalarValue()
           .value()); // std::variant<int64_t, int32_t, float, double>
